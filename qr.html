@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QR Conveyor</title>
+<link rel="stylesheet" href="style.css">
+<style>
+#out{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+.label{width:260px;background:#fff;border:2px solid #000;border-radius:10px;padding:12px;text-align:center;break-inside:avoid}
+.label .qr{display:flex;justify-content:center;margin:8px 0}
+@media print{body{background:#fff}.top,.msg,#loginBox,#btnPrint{display:none!important}}
+</style>
+</head>
+<body>
+<div class="top"><h1>พิมพ์ QR Conveyor</h1></div>
+<div class="wrap">
+  <div class="msg" id="msg"></div>
+  <div class="card" id="loginBox" hidden>
+    <label>อีเมลสำหรับมือถือ</label><input id="email" type="email">
+    <label>รหัสผ่าน</label><input id="pass" type="password">
+    <button class="main" id="btnLogin">เข้าสู่ระบบ</button>
+  </div>
+  <button class="main" id="btnPrint" onclick="window.print()" hidden>พิมพ์ทั้งหมด</button>
+</div>
+<div id="out"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="config.js"></script>
+<script src="fb.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+async function load() {
+  try {
+    const all = await FB.get('conveyor/master') || {};
+    $('loginBox').hidden = true; $('out').innerHTML = '';
+    const list = Object.values(all).filter(Boolean);
+    if (!list.length) { $('msg').textContent = 'ยังไม่มีรายการ ให้เปิดโปรแกรมซิงก์บน PC ก่อน'; return; }
+    $('msg').textContent = ''; $('btnPrint').hidden = false;
+    list.forEach(m => {
+      const d = document.createElement('div'); d.className = 'label';
+      d.innerHTML = '<b></b><div class="note"></div><div class="qr"></div><div class="note">สแกนเพื่อเช็คลิสต์ Conveyor</div>';
+      d.querySelector('b').textContent = m.machine;
+      d.querySelector('.note').textContent = 'Line ' + m.line + (m.model ? ' · ' + m.model : '');
+      $('out').appendChild(d);
+      const url = location.href.replace(/qr\.html.*$/, 'index.html') + '?id=' + m.id;
+      new QRCode(d.querySelector('.qr'), { text: url, width: 200, height: 200 });
+    });
+  } catch (e) { $('loginBox').hidden = false; $('msg').textContent = 'กรุณาเข้าสู่ระบบ'; }
+}
+$('btnLogin').onclick = async () => {
+  try { await FB.login($('email').value.trim(), $('pass').value); await load(); }
+  catch (e) { $('msg').textContent = 'เข้าสู่ระบบไม่ได้'; }
+};
+if (FB.signedIn()) load(); else $('loginBox').hidden = false;
+</script>
+</body>
+</html>

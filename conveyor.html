@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conveyor Check List</title><link rel="stylesheet" href="style.css">
+<style>
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>div{flex:1;min-width:120px}select,input{width:100%}
+.tw{overflow-x:auto;background:#fff;border-radius:10px;border:1px solid #cfd8e6;margin-top:10px}
+table{border-collapse:collapse;font-size:13px}th,td{border:1px solid #d5dde9;padding:0;text-align:center;min-width:38px}
+th{background:#1f4e9c;color:#fff;padding:4px}th.h,td.h{background:#ffe9b8;color:#333}
+td.l{position:sticky;left:0;background:#eef3fb;min-width:120px;text-align:left;padding:6px;font-weight:700;z-index:1}
+td button{width:100%;height:40px;border:0;background:transparent;font-size:16px;font-weight:700;border-radius:0}
+td button.dis{opacity:.3}td button.ch{outline:2px solid #1f4e9c;outline-offset:-2px}
+.m-OK{color:#2e7d32}.m-NG{color:#c62828}.m-REPAIR{color:#1565c0}.m-NOLINE{color:#ef6c00}.m-NA{color:#777}
+.sg{font-size:10px;padding:2px;word-break:break-all}.back{color:#fff;text-decoration:none;float:left}
+</style></head><body>
+<div class="top"><a class="back" href="menu.html">‹ เมนู</a><h1>Conveyor Check List</h1><div>4CA-335T.01</div></div>
+<div class="wrap"><div class="msg" id="msg"></div>
+<div class="card" id="loginBox" hidden><label>อีเมลสำหรับมือถือ</label><input id="email" type="email"><label>รหัสผ่าน</label><input id="pass" type="password"><button class="main" id="btnLogin">เข้าสู่ระบบ</button></div>
+<div id="app" hidden>
+<div class="card"><div class="row"><div><label>Line</label><select id="line"></select></div><div><label>Model</label><select id="model"></select></div><div><label>Machine</label><select id="machine"></select></div><div><label>เดือน</label><select id="ym"></select></div></div>
+<button class="main" id="btnGen">🔄 Generate</button></div>
+<div class="tw" id="tw" hidden></div>
+<div class="note" id="legend" hidden>แตะช่องเพื่อเปลี่ยนผล: ว่าง → / → X → O → △ → NA → ว่าง · / ดี · X ไม่ดี · O ซ่อมเสร็จ · △ ปิดสายการผลิต</div>
+<div class="card" id="saveBox" hidden><label>ลงชื่อในช่อง</label><select id="role"><option value="check">Checker</option><option value="review">Review</option></select>
+<label>รหัสพนักงาน</label><input id="emp" maxlength="30" autocapitalize="characters" autocomplete="off">
+<div class="note" id="cnt"></div><button class="main" id="btnSave">💾 บันทึก</button></div>
+</div></div>
+<script src="config.js"></script><script src="fb.js"></script>
+<script>
+const $=id=>document.getElementById(id),pad=n=>String(n).padStart(2,'0');
+const ITEMS=['Conveyor chain','Conveyor roller','Conveyor stopper','Motor','Sensor'];
+const CODES=['OK','NG','REPAIR','NOLINE','NA'],SYM={OK:'/',NG:'X',REPAIR:'O',NOLINE:'△',NA:'NA'},WD=['อา','จ','อ','พ','พฤ','ศ','ส'];
+let master=[],cur=null,doc={},edits={},busy=false,y=0,m=0;
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function show(t,ok){$('msg').textContent=t;$('msg').className='msg'+(ok?' ok':'')}
+function fail(e){if(e.status===401||e.status===403||e.message==='LOGIN'){localStorage.removeItem('mfg_refresh');$('app').hidden=true;$('loginBox').hidden=false;show('กรุณาเข้าสู่ระบบ')}else show('ผิดพลาด: '+e.message)}
+function uniq(a){return [...new Set(a)].sort((x,z)=>String(x).localeCompare(String(z),undefined,{numeric:true}))}
+function fill(id,items,v){const s=$(id);s.innerHTML=items.map(x=>`<option>${esc(x)}</option>`).join('');if(items.includes(v))s.value=v}
+function rebuild(){const l=$('line').value,mo=$('model').value;
+ fill('line',uniq(master.map(r=>r.line)),l);
+ fill('model',uniq(master.filter(r=>r.line===$('line').value).map(r=>r.model)),mo);
+ fill('machine',uniq(master.filter(r=>r.line===$('line').value&&r.model===$('model').value).map(r=>r.machine)))}
+const serverMark=(d,i)=>((doc.marks||{})['d'+d]||{})['i'+i]||'';
+const eff=(d,i)=>(d+'.'+i) in edits?edits[d+'.'+i]:serverMark(d,i);
+function draw(){
+ const n=new Date(y,m,0).getDate(),today=new Date(),hol=doc.holidays||{};
+ const future=d=>new Date(y,m-1,d)>new Date(today.getFullYear(),today.getMonth(),today.getDate());
+ let h='<table><tr><th>รายการ</th>';
+ for(let d=1;d<=n;d++)h+=`<th class="${hol['d'+d]?'h':''}">${d}<br><small>${WD[new Date(y,m-1,d).getDay()]}</small></th>`;
+ h+='</tr>';
+ ITEMS.forEach((t,k)=>{const i=k+1;h+=`<tr><td class="l">${i}. ${t}</td>`;
+  for(let d=1;d<=n;d++){const v=eff(d,i),ch=(d+'.'+i) in edits;
+   h+=`<td class="${hol['d'+d]?'h':''}"><button class="m-${v} ${ch?'ch':''} ${future(d)?'dis':''}" data-d="${d}" data-i="${i}">${SYM[v]||''}</button></td>`}
+  h+='</tr>'});
+ [['check','Checker'],['review','Review']].forEach(([r,t])=>{h+=`<tr><td class="l">${t}</td>`;
+  for(let d=1;d<=n;d++)h+=`<td class="sg ${hol['d'+d]?'h':''}">${esc(((doc.signs||{})['d'+d]||{})[r]||'')}</td>`;h+='</tr>'});
+ $('tw').innerHTML=h+'</table>';
+ $('tw').querySelectorAll('button').forEach(b=>b.onclick=()=>{const d=+b.dataset.d,i=+b.dataset.i;if(future(d))return;
+  const v=eff(d,i),nx=v===''?'OK':CODES[CODES.indexOf(v)+1]||'',k=d+'.'+i;
+  if(nx===serverMark(d,i))delete edits[k];else edits[k]=nx;draw()});
+ const c=Object.keys(edits).length;$('cnt').textContent=c?'แก้ไขที่ยังไม่บันทึก '+c+' ช่อง':'';
+ ['tw','legend','saveBox'].forEach(x=>$(x).hidden=false)}
+async function load(){if(!cur)return;
+ const data=await FB.get('conveyor/docs/'+cur.id+'/'+y+pad(m))||{};doc=data;draw()}
+async function gen(){
+ cur=master.find(r=>r.line===$('line').value&&r.model===$('model').value&&r.machine===$('machine').value);
+ if(!cur)return show('ไม่พบเครื่องนี้ใน Master');
+ [y,m]=[+$('ym').value.slice(0,4),+$('ym').value.slice(4)];edits={};show('');
+ try{await load()}catch(e){fail(e)}}
+async function save(){
+ if(busy)return;const emp=$('emp').value.trim().toUpperCase(),role=$('role').value;
+ if(!Object.keys(edits).length)return show('ยังไม่มีการแก้ไข');
+ if(!emp){$('emp').focus();return show('กรุณาใส่รหัสพนักงาน')}
+ const days={};for(const k in edits){const [d,i]=k.split('.');(days[d]=days[d]||{})['i'+i]=edits[k]}
+ busy=true;$('btnSave').disabled=true;
+ try{for(const d in days)await FB.post('inbox',{type:'conveyor',masterId:+cur.id,year:y,month:m,day:+d,marks:days[d],by:emp,role,ts:{'.sv':'timestamp'}});
+  localStorage.setItem('mfg_emp',emp);edits={};show('ส่งแล้ว ✓ รอโปรแกรมบน PC รับข้อมูล (ตารางจะอัปเดตเอง)',true);draw()}
+ catch(e){fail(e)}
+ busy=false;$('btnSave').disabled=false}
+async function start(){
+ try{const mm=await FB.get('conveyor/master');
+  master=Object.entries(mm||{}).filter(([,v])=>v).map(([id,v])=>({id,line:v.line||'',model:v.model||'',machine:v.machine||''}));
+  if(!master.length)return show('ยังไม่มีรายการเครื่อง ให้เปิดโปรแกรมซิงก์บน PC ก่อน');
+  const t=new Date(),p=new Date(t.getFullYear(),t.getMonth()-1,1),f=d=>d.getFullYear()+pad(d.getMonth()+1);
+  $('ym').innerHTML=`<option value="${f(t)}">${pad(t.getMonth()+1)}/${t.getFullYear()}</option><option value="${f(p)}">${pad(p.getMonth()+1)}/${p.getFullYear()}</option>`;
+  rebuild();$('loginBox').hidden=true;$('app').hidden=false;show('')}
+ catch(e){fail(e)}}
+$('line').onchange=()=>{$('model').innerHTML='';rebuild()};$('model').onchange=()=>{$('machine').innerHTML='';rebuild()};
+$('btnGen').onclick=gen;$('btnSave').onclick=save;$('emp').value=localStorage.getItem('mfg_emp')||'';
+$('btnLogin').onclick=async()=>{try{await FB.login($('email').value.trim(),$('pass').value);$('pass').value='';await start()}catch(e){show(e.status===400?'อีเมลหรือรหัสผ่านไม่ถูกต้อง':'เข้าสู่ระบบไม่ได้: '+e.message)}};
+setInterval(()=>{if(!document.hidden&&cur&&!busy)load().catch(()=>{})},7000);
+if(FB.signedIn())start();else $('loginBox').hidden=false;
+</script></body></html>
