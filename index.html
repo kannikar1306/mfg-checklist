@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conveyor Check List</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top"><h1 id="title">Conveyor Check List</h1><div id="sub">4CA-335T.01 · Product A19</div></div>
+<div class="wrap">
+  <div class="msg" id="msg"></div>
+  <div class="card" id="loginBox" hidden>
+    <label>อีเมลสำหรับมือถือ</label><input id="email" type="email" autocomplete="username">
+    <label>รหัสผ่าน</label><input id="pass" type="password" autocomplete="current-password">
+    <button class="main" id="btnLogin">เข้าสู่ระบบ (ครั้งแรกครั้งเดียว)</button>
+  </div>
+  <div id="app" hidden>
+    <div class="card">
+      <label>วันที่ตรวจ</label><input id="date" type="date">
+      <div class="note" id="holNote"></div>
+    </div>
+    <div id="items"></div>
+    <div class="card">
+      <label>ลงชื่อในช่อง</label><select id="role"><option value="check">Checker</option><option value="review">Review</option></select>
+      <label>รหัสพนักงาน</label><input id="emp" maxlength="30" autocapitalize="characters" autocomplete="off">
+      <div class="note" id="signNote"></div>
+      <button class="main" id="btnSave">บันทึก</button>
+      <button class="clr" id="btnClearSign" type="button" hidden>ล้างลายเซ็นช่องนี้</button>
+    </div>
+  </div>
+</div>
+<script src="config.js"></script>
+<script src="fb.js"></script>
+<script>
+const ITEMS = ['Conveyor chain','Conveyor roller','Conveyor stopper','Motor','Sensor'];
+const MARKS = [['OK','/'],['NG','X'],['REPAIR','O'],['NOLINE','△'],['NA','NA']];
+const LEGEND = '/ ดี · X ไม่ดี · O ซ่อมเสร็จ · △ ปิดสายการผลิต · NA ไม่ใช้';
+const $ = id => document.getElementById(id);
+const id = new URLSearchParams(location.search).get('id') || '';
+let doc = {}, picked = {}, pending = {}, loadedKey = '', busy = false;
+
+const pad = n => String(n).padStart(2, '0');
+const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+function sel() { const [y, m, d] = $('date').value.split('-').map(Number); return { year: y, month: m, day: d, ym: '' + y + pad(m) }; }
+const dayKey = () => $('date').value;
+function show(text, ok) { $('msg').textContent = text; $('msg').className = 'msg' + (ok ? ' ok' : ''); }
+function fail(e) {
+  if (e.status === 401 || e.status === 403) { $('loginBox').hidden = false; $('app').hidden = true; show('กรุณาเข้าสู่ระบบ (หรือบัญชีนี้ไม่มีสิทธิ์)'); }
+  else show('เชื่อมต่อไม่ได้: ' + e.message);
+}
+
+function serverMark(i) { return ((doc.marks || {})['d' + sel().day] || {})['i' + i] || ''; }
+function serverSign(role) { return ((doc.signs || {})['d' + sel().day] || {})[role] || ''; }
+function isHoliday() {
+  const s = sel();
+  if (doc.holidays) return !!doc.holidays['d' + s.day];
+  const w = new Date(s.year, s.month - 1, s.day).getDay(); return w === 0 || w === 6;
+}
+
+function render() {
+  const p = pending[dayKey()] || {};
+  $('items').innerHTML = '';
+  ITEMS.forEach((name, idx) => {
+    const i = idx + 1, cur = (i in picked) ? picked[i] : (p['i' + i] !== undefined ? p['i' + i] : serverMark(i));
+    const card = document.createElement('div'); card.className = 'card';
+    card.innerHTML = '<b></b><div class="marks"></div><div class="note"></div>';
+    card.querySelector('b').textContent = i + '. ' + name;
+    MARKS.forEach(([code, symbol]) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = symbol;
+      if (cur === code) b.className = 'on';
+      b.onclick = () => { if (picked[i] === code || (!(i in picked) && serverMark(i) === code)) delete picked[i]; else picked[i] = code; render(); };
+      card.querySelector('.marks').appendChild(b);
+    });
+    if (cur) {
+      const c = document.createElement('button'); c.type = 'button'; c.textContent = 'ล้าง'; c.className = 'clr';
+      c.onclick = () => { if (serverMark(i) === '' && p['i' + i] === undefined) delete picked[i]; else picked[i] = ''; render(); };
+      card.querySelector('.marks').appendChild(c);
+    }
+    const note = card.querySelector('.note');
+    if (i in picked) note.textContent = picked[i] === '' ? 'จะลบผลข้อนี้เมื่อกดบันทึก' : 'ยังไม่ได้บันทึก';
+    else if (p['i' + i] !== undefined) { note.textContent = '⏳ รอซิงก์เข้า PC'; note.className = 'note warn'; }
+    $('items').appendChild(card);
+  });
+  $('holNote').textContent = (isHoliday() ? 'วันหยุด (H) บันทึกได้ถ้ามีการตรวจจริง · ' : '') + LEGEND;
+  const role = $('role').value, waiting = p[role];
+  const signed = waiting !== undefined ? waiting : serverSign(role);
+  $('signNote').textContent = signed ? 'ลงชื่อแล้ว: ' + signed + (waiting !== undefined ? ' (⏳ รอซิงก์)' : '') : (waiting === '' ? '⏳ รอซิงก์ (ลบลายเซ็น)' : 'ยังไม่มีผู้ลงชื่อ');
+  $('btnClearSign').hidden = !signed;
+}
+
+async function reload() {
+  const key = dayKey(), s = sel();
+  const data = await FB.get('conveyor/docs/' + id + '/' + s.ym) || {};
+  if (key !== dayKey()) return;          // ผู้ใช้เปลี่ยนวันระหว่างรอ
+  doc = data; loadedKey = key;
+  const p = pending[key];
+  if (p) {                                 // PC รับแล้ว = ค่าบนเซิร์ฟเวอร์ตรงกับที่ส่ง
+    Object.keys(p).forEach(k => {
+      const now = k[0] === 'i' ? serverMark(+k.slice(1)) : serverSign(k);
+      if (now === p[k]) delete p[k];
+    });
+  }
+  render();
+}
+
+async function save() {
+  if (busy) return;
+  const s = sel(), key = dayKey(), role = $('role').value, emp = $('emp').value.trim().toUpperCase();
+  if (loadedKey !== key) return show('กำลังโหลดข้อมูลของวันที่เลือก กรุณารอสักครู่');
+  if (!emp) { $('emp').focus(); return show('กรุณาใส่รหัสพนักงาน'); }
+  const marks = {};
+  Object.keys(picked).forEach(i => marks['i' + i] = picked[i]);
+  const signChanged = serverSign(role) !== emp;
+  if (!Object.keys(marks).length && !signChanged) return show('ยังไม่มีการเปลี่ยนแปลง');
+  const msg = { type: 'conveyor', masterId: +id, year: s.year, month: s.month, day: s.day, by: emp, role, ts: { '.sv': 'timestamp' } };
+  if (Object.keys(marks).length) msg.marks = marks;
+  busy = true; $('btnSave').disabled = true;
+  try {
+    await FB.post('inbox', msg);
+    pending[key] = Object.assign(pending[key] || {}, marks, { [role]: emp });
+    picked = {}; localStorage.setItem('mfg_emp', emp); render();
+    show('ส่งแล้ว ✓ รอโปรแกรมบน PC รับข้อมูล', true);
+  } catch (e) { fail(e); }
+  busy = false; $('btnSave').disabled = false;
+}
+
+async function clearSign() {
+  if (busy) return;
+  const s = sel(), key = dayKey(), role = $('role').value, emp = $('emp').value.trim().toUpperCase();
+  if (loadedKey !== key) return show('กำลังโหลดข้อมูลของวันที่เลือก กรุณารอสักครู่');
+  if (!emp) { $('emp').focus(); return show('กรุณาใส่รหัสพนักงานของผู้ลบ'); }
+  if (!confirm('ลบลายเซ็นของช่อง ' + (role === 'check' ? 'Checker' : 'Review') + ' วันที่ ' + s.day + ' ?')) return;
+  busy = true;
+  try {
+    await FB.post('inbox', { type: 'conveyor', masterId: +id, year: s.year, month: s.month, day: s.day, by: emp, role, clearSign: true, ts: { '.sv': 'timestamp' } });
+    pending[key] = Object.assign(pending[key] || {}, { [role]: '' });
+    localStorage.setItem('mfg_emp', emp); render();
+    show('ส่งคำสั่งลบแล้ว ✓ รอโปรแกรมบน PC รับข้อมูล', true);
+  } catch (e) { fail(e); }
+  busy = false;
+}
+
+async function start() {
+  try {
+    const info = await FB.get('conveyor/master/' + id);
+    if (!info) return show('ไม่พบเครื่องของ QR นี้ ตรวจสอบ Master และโปรแกรมซิงก์บน PC');
+    $('title').textContent = info.machine;
+    $('sub').textContent = 'Line ' + info.line + (info.model ? ' · Model ' + info.model : '') + ' · 4CA-335T.01';
+    $('loginBox').hidden = true; $('app').hidden = false; show('');
+    await reload();
+  } catch (e) { fail(e); }
+}
+
+(function init() {
+  const today = new Date();
+  $('date').value = iso(today); $('date').max = iso(today);
+  $('date').min = iso(new Date(today.getFullYear(), today.getMonth() - 1, 1));
+  $('emp').value = localStorage.getItem('mfg_emp') || '';
+  if (!/^\d+$/.test(id)) return show('กรุณาเปิดหน้านี้โดยสแกน QR ที่เครื่อง');
+  $('date').onchange = () => {
+    if (!$('date').value || $('date').value > $('date').max || $('date').value < $('date').min) $('date').value = iso(new Date());
+    picked = {}; doc = {}; loadedKey = ''; show(''); render(); reload().catch(fail);
+  };
+  $('role').onchange = render;
+  $('btnSave').onclick = save;
+  $('btnClearSign').onclick = clearSign;
+  $('btnLogin').onclick = async () => {
+    try { await FB.login($('email').value.trim(), $('pass').value); $('pass').value = ''; await start(); }
+    catch (e) { show(e.status === 400 ? 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' : 'เข้าสู่ระบบไม่ได้: ' + e.message); }
+  };
+  if (FB.signedIn()) start(); else $('loginBox').hidden = false;
+  setInterval(() => { if (!document.hidden && !$('app').hidden) reload().catch(() => {}); }, 5000);
+})();
+</script>
+</body>
+</html>
